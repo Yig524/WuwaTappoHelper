@@ -64,7 +64,7 @@ namespace TappoHelper {
         void ShowStage(int stage){
             Stage=stage;picker.Visible=stage==0;back.Visible=true;back.Text=stage==0?"取消":"上一步";later.Visible=stage==1;next.Enabled=true;feedback.ForeColor=Palette.Muted;
             if(stage==0){heading.Text="1 / 3   选择官方桌宠";description.Text="先告诉助手官方桌宠装在哪里。\r\n请选择官方 WuwaTappo.exe；助手会只读检查文件兼容性。\r\n设置完成后会保存路径，下次不必重复填写。";next.Text="校验并继续";feedback.Text="不修改官方文件，不发送按键，不领取箱子。";}
-            else if(stage==1){ConnectionReady=false;heading.Text="2 / 3   检查连接";description.Text="请手动启动官方桌宠并登录，保持桌宠可见。\r\n这里仅检查窗口和余额，连接就绪后才能继续。\r\n如果暂时不方便登录，可选择“稍后连接”。";next.Text="继续";next.Enabled=false;feedback.Text="等待官方桌宠连接…";Action connect=ConnectRequested;if(connect!=null)connect();}
+            else if(stage==1){ConnectionReady=false;heading.Text="2 / 3   检查连接";description.Text="若官方桌宠尚未运行，助手会尝试同步拉起；请确认已登录并保持桌宠可见。\r\n这里仅检查窗口和余额，连接就绪后才能继续。\r\n如果暂时不方便登录，可选择“稍后连接”。";next.Text="继续";next.Enabled=false;feedback.Text="等待官方桌宠连接…";Action connect=ConnectRequested;if(connect!=null)connect();}
             else{heading.Text="3 / 3   准备开始";description.Text="进入主界面后：\r\n① 如需自动补余额，点击“验证 F24 · 5次”并保持键鼠静止约12秒。\r\n② 开启“自动补充余额”和/或“自动领取箱子”开关即可常开运行。\r\n③ 随时可关闭开关或按 Ctrl+Alt+F9 关闭全部任务。";next.Text="保存并进入主界面";feedback.Text="本向导不会自动发键或启用任务。单箱领取验证会真实消耗约 1,000 余额（可选操作）。\r\n关闭窗口“×”仅隐藏到托盘，彻底退出请使用托盘右键菜单。";}
         }
         protected override void WndProc(ref Message message){if(message.Msg==Native.RestoreMessage){WindowState=FormWindowState.Normal;Show();Activate();return;}base.WndProc(ref message);}

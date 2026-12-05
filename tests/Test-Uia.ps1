@@ -93,6 +93,14 @@ try{
     Assert ($session.RequestInvoke('right','fixture') -gt $first) 'Cancellation invalidates old queue and allows fresh request'
     Assert ($null -eq $session.LastResult()) 'Session must not execute anything before Start'
 }finally{$session.Dispose()}
+Assert ([TappoHelper.Native]::DecideOfficialLaunch($false,$true,$false,$true) -eq 'disabled') 'Disabled auto-launch must never spawn official app'
+Assert ([TappoHelper.Native]::DecideOfficialLaunch($true,$false,$false,$true) -eq 'unverified') 'Unverified official executable must never be auto-launched'
+Assert ([TappoHelper.Native]::DecideOfficialLaunch($true,$true,$true,$true) -eq 'already_running') 'Already-running official app must not launch a duplicate instance'
+Assert ([TappoHelper.Native]::DecideOfficialLaunch($true,$true,$false,$false) -eq 'missing') 'Missing official executable must not attempt launch'
+Assert ([TappoHelper.Native]::DecideOfficialLaunch($true,$true,$false,$true) -eq 'launch') 'Verified non-running official executable should auto-launch'
+Assert ([TappoHelper.Native]::TryLaunchOfficial('Z:\nonexistent\WuwaTappo.exe',$true,$false) -eq 'unverified') 'TryLaunchOfficial must fail closed when unverified'
+Assert ([TappoHelper.Native]::TryLaunchOfficial('Z:\nonexistent\WuwaTappo.exe',$false,$true) -eq 'disabled') 'TryLaunchOfficial must respect disabled setting'
+Assert ([TappoHelper.Native]::TryLaunchOfficial('Z:\nonexistent\WuwaTappo.exe',$true,$true) -eq 'missing') 'TryLaunchOfficial must return missing when file does not exist'
 . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $root 'SmartLogic.ps1'),[Text.Encoding]::UTF8)))
 $cycle=New-SmartState
 $recover=New-SmartState

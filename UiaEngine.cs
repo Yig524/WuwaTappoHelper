@@ -50,6 +50,12 @@ public static class Native {
     [DllImport("user32.dll",SetLastError=true)] internal static extern IntPtr SetWindowsHookEx(int kind,HookProc callback,IntPtr module,uint thread);
     [DllImport("user32.dll")] internal static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] internal static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr message,IntPtr data);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct StartupInfo {public int cb;public string lpReserved,lpDesktop,lpTitle;public int dwX,dwY,dwXSize,dwYSize,dwXCountChars,dwYCountChars,dwFillAttribute,dwFlags;public short wShowWindow,cbReserved2;public IntPtr lpReserved2,hStdInput,hStdOutput,hStdError;}
+    [StructLayout(LayoutKind.Sequential)] struct ProcessInfo {public IntPtr hProcess,hThread;public int dwProcessId,dwThreadId;}
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool DuplicateTokenEx(IntPtr existingToken,uint access,IntPtr threadAttr,int impersonationLevel,int tokenType,out IntPtr newToken);
+    [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token,uint logonFlags,string appName,string cmdLine,uint creationFlags,IntPtr env,string currentDir,ref StartupInfo si,out ProcessInfo pi);
     public static void InitDpi(){if(SetThreadDpiAwarenessContext(new IntPtr(-4))==IntPtr.Zero)throw new InvalidOperationException("Cannot establish physical DPI context");}
     public static Point Cursor(){Point p;if(!GetPhysicalCursorPos(out p))throw new InvalidOperationException("Cannot read cursor");return p;}
     public static uint Pid(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
@@ -70,6 +76,54 @@ public static class Native {
         },IntPtr.Zero);
         if(ambiguous)throw new InvalidOperationException("Multiple official pet processes; cannot select safely");
         return result;
+    }
+    public static bool IsOfficialRunning(string expectedPath){
+        foreach(Process p in Process.GetProcessesByName("WuwaTappo")){
+            try{
+                string path=ProcessPath((uint)p.Id);
+                if(path==null||String.Equals(path,expectedPath,StringComparison.OrdinalIgnoreCase))return true;
+            }finally{p.Dispose();}
+        }
+        return false;
+    }
+    public static string DecideOfficialLaunch(bool autoLaunch,bool signatureValid,bool alreadyRunning,bool fileExists){
+        if(!autoLaunch)return "disabled";
+        if(!signatureValid)return "unverified";
+        if(alreadyRunning)return "already_running";
+        if(!fileExists)return "missing";
+        return "launch";
+    }
+    public static string TryLaunchOfficial(string expectedPath,bool autoLaunch,bool signatureValid){
+        bool exists=!String.IsNullOrWhiteSpace(expectedPath)&&System.IO.File.Exists(expectedPath);
+        string decision=DecideOfficialLaunch(autoLaunch,signatureValid,exists&&IsOfficialRunning(expectedPath),exists);
+        if(decision!="launch")return decision;
+        string dir=System.IO.Path.GetDirectoryName(expectedPath);
+        if(TryLaunchViaShellToken(expectedPath,dir))return "launched_desktop";
+        using(Process p=Process.Start(new ProcessStartInfo{FileName=expectedPath,WorkingDirectory=dir,UseShellExecute=true}))return "launched";
+    }
+    static bool TryLaunchViaShellToken(string exePath,string workingDir){
+        try{
+            bool elevated;using(var id=System.Security.Principal.WindowsIdentity.GetCurrent())elevated=new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            if(!elevated)return false;
+            IntPtr shell=GetShellWindow();if(shell==IntPtr.Zero)return false;
+            uint shellPid=Pid(shell);if(shellPid==0)return false;
+            IntPtr hProc=OpenProcess(0x0400,false,shellPid);if(hProc==IntPtr.Zero)return false;
+            IntPtr shellToken=IntPtr.Zero,primaryToken=IntPtr.Zero;
+            try{
+                if(!OpenProcessToken(hProc,0x0002,out shellToken))return false;
+                if(!DuplicateTokenEx(shellToken,0x02000000,IntPtr.Zero,2,1,out primaryToken))return false;
+                StartupInfo si=new StartupInfo{cb=Marshal.SizeOf(typeof(StartupInfo)),lpDesktop="winsta0\\default"};
+                ProcessInfo pi;
+                if(!CreateProcessWithTokenW(primaryToken,0,exePath,null,0,IntPtr.Zero,workingDir,ref si,out pi))return false;
+                if(pi.hThread!=IntPtr.Zero)CloseHandle(pi.hThread);
+                if(pi.hProcess!=IntPtr.Zero)CloseHandle(pi.hProcess);
+                return true;
+            }finally{
+                if(primaryToken!=IntPtr.Zero)CloseHandle(primaryToken);
+                if(shellToken!=IntPtr.Zero)CloseHandle(shellToken);
+                CloseHandle(hProc);
+            }
+        }catch{return false;}
     }
     public static IntPtr Webview(IntPtr main){
         IntPtr found=IntPtr.Zero;

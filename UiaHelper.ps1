@@ -7,10 +7,11 @@ function Write-UiaStartup([string]$text){
 Write-UiaStartup 'begin'
 $exePath=[IO.Path]::GetFullPath((Join-Path $root '..\WuwaTappo.exe'))
 $configPath=Join-Path $root 'helper-config.json'
-$config=$null;$configError=''
+$config=$null;$configError='';$autoLaunchOfficial=$true
 if(Test-Path -LiteralPath $configPath){
     try{$config=[IO.File]::ReadAllText($configPath,[Text.Encoding]::UTF8)|ConvertFrom-Json
-    if($config.OfficialExecutable){$exePath=if([IO.Path]::IsPathRooted($config.OfficialExecutable)){[IO.Path]::GetFullPath($config.OfficialExecutable)}else{[IO.Path]::GetFullPath((Join-Path $root $config.OfficialExecutable))}}}catch{$config=$null;$configError='原配置无法读取，请重新选择官方程序；取消不会覆盖原配置。'}
+    if($config.OfficialExecutable){$exePath=if([IO.Path]::IsPathRooted($config.OfficialExecutable)){[IO.Path]::GetFullPath($config.OfficialExecutable)}else{[IO.Path]::GetFullPath((Join-Path $root $config.OfficialExecutable))}}
+    if($null -ne $config.PSObject.Properties['AutoLaunchOfficial']){$autoLaunchOfficial=[bool]$config.AutoLaunchOfficial}}catch{$config=$null;$configError='原配置无法读取，请重新选择官方程序；取消不会覆盖原配置。'}
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Windows.Forms,System.Drawing
 $references=@([Windows.Automation.AutomationElement].Assembly.Location,[Windows.Automation.AutomationProperty].Assembly.Location,[Windows.Point].Assembly.Location,[Windows.Forms.Form].Assembly.Location,[Drawing.Bitmap].Assembly.Location,[Collections.Generic.HashSet[int]].Assembly.Location,[regex].Assembly.Location)|Select-Object -Unique
@@ -28,6 +29,17 @@ if(-not $createdInstance){
     if(-not [TappoHelper.Native]::RequestShowExistingHelper()){[void][Windows.Forms.MessageBox]::Show('旧助手仍在运行。请从托盘右键“退出程序”，再重新启动以加载更新。','Wuwa Tappo 助手')}
     return
 }
+function Start-OfficialAppIfNeeded([string]$targetPath,[bool]$verified){
+    if(-not $autoLaunchOfficial -or -not $verified){return 'skipped'}
+    try{
+        $launchResult=[TappoHelper.Native]::TryLaunchOfficial($targetPath,$autoLaunchOfficial,$verified)
+        Write-UiaStartup ('official-launch: '+$launchResult)
+        return $launchResult
+    }catch{
+        Write-UiaStartup ('official-launch-error: '+$_.Exception.Message)
+        return 'failed'
+    }
+}
 $compatibility=[TappoHelper.SetupWizard]::CheckExecutable($exePath)
 if($global:ForceSetup -or $null -eq $config -or $config.SetupVersion -ne [TappoHelper.SetupWizard]::CurrentVersion -or -not $compatibility.Compatible){
     $script:setupSession=$null
@@ -36,13 +48,16 @@ if($global:ForceSetup -or $null -eq $config -or $config.SetupVersion -ne [TappoH
     $wizard.add_ValidateRequested({$wizard.SetValidation([TappoHelper.SetupWizard]::CheckExecutable($wizard.SelectedPath))})
     $wizard.add_ConnectRequested({
         if($null -ne $script:setupSession){$script:setupSession.Dispose()}
+        $wizardCheck=[TappoHelper.SetupWizard]::CheckExecutable($wizard.SelectedPath)
+        [void](Start-OfficialAppIfNeeded $wizard.SelectedPath $wizardCheck.Compatible)
         $script:setupSession=[TappoHelper.Session]::new($wizard.SelectedPath);$script:setupSession.Start();$setupTimer.Start()
     })
     $setupTimer.add_Tick({if($null -ne $script:setupSession){$setupSnapshot=$script:setupSession.Peek();$ready=$setupSnapshot.Connected -and $setupSnapshot.BalanceValid -and $setupSnapshot.AgeSeconds -le 5;$wizard.SetConnection($ready,$(if($ready){'已连接官方桌宠，可用余额：'+$setupSnapshot.Balance}else{'等待可读的官方桌宠窗口和余额。请确认已启动并登录。'}))}})
     try{
         if($wizard.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){$instanceGuard.ReleaseMutex();$instanceGuard.Dispose();return}
         $exePath=[IO.Path]::GetFullPath($wizard.SelectedPath)
-        if(-not [TappoHelper.SetupWizard]::CheckExecutable($exePath).Compatible){throw '所选官方文件已变化，请重新启动并校验。'}
+        $compatibility=[TappoHelper.SetupWizard]::CheckExecutable($exePath)
+        if(-not $compatibility.Compatible){throw '所选官方文件已变化，请重新启动并校验。'}
         $saved=[ordered]@{};if($null -ne $config){foreach($property in $config.PSObject.Properties){$saved[$property.Name]=$property.Value}}
         $saved['OfficialExecutable']=$exePath;$saved['SetupVersion']=[TappoHelper.SetupWizard]::CurrentVersion
         $tempConfig=$configPath+'.tmp'
@@ -330,6 +345,8 @@ $form.Add_Shown({
     $script:trayHost.Start();Update-UiaTray
     try{$script:activity=[TappoHelper.ActivityMonitor]::new()}catch{$status.Text=$_.Exception.Message}
     $script:session.SetActivityMonitor($script:activity)
+    $launchOutcome=Start-OfficialAppIfNeeded $exePath $compatibility.Compatible
+    if($launchOutcome -like 'launched*'){$connection.Text='已同步拉起官方桌宠，正在等待窗口就绪…'}
     $script:session.Start();$timer.Start()
     if(-not $form.HotkeysReady){$status.Text='全局组合键注册失败，请使用界面关闭按钮。'}
 })
